@@ -4,12 +4,12 @@ import numpy as np
 
 class VirtualXdMap:
     """
-    Bijection between (i, j, k), 0 <= k <= j < N, and Xd rows.
-    k == j : first-part entry, feature = x[i,j] + 0,     target = y[i,j]
-    k <  j : pair entry,       feature = x[i,j] + x[i,k], target = y[i,j]
+    Index table t <-> (i, j, k), 0 <= k <= j < N, per-row enumeration:
+        for i:  j = 0..N-1  (k = j, first part)
+                j = 1..N-1, k = 0..j-1  (pairs)
 
-    Row order per i: first-part j=0..N-1, then pairs j=1..N-1, k=0..j-1.
-    This matches build_derivative_sum exactly.
+    Stores ONLY the index arrays (I, J, K).  No feature or target arrays are
+    materialized; features and targets are recovered from (X, y) on demand.
     """
 
     def __init__(self, M, N):
@@ -26,27 +26,29 @@ class VirtualXdMap:
         self.K = np.asarray(K, dtype=np.int64)
         self.n_xd = len(self.I)
 
-        self._cell = {}
-        for idx in range(self.n_xd):
-            key = int(self.I[idx]) * N + int(self.J[idx])
-            self._cell.setdefault(key, ([], []))
-            self._cell[key][0].append(idx)
-            self._cell[key][1].append(int(self.K[idx]))
+    def feature(self, X, t):
+        """Scalar feature of entry t, computed from X on demand."""
+        i, j, k = self.I[t], self.J[t], self.K[t]
+        xj = X[i, j]
+        return xj if k == j else xj + X[i, k]
 
-    def xd_indices_for_cell(self, i, j):
-        inds, ks = self._cell[int(i) * self.N + int(j)]
-        return np.asarray(inds, dtype=np.int64), np.asarray(ks, dtype=np.int64)
+    def target(self, y, t):
+        """Target of entry t, computed from y on demand."""
+        return y[self.I[t], self.J[t]]
 
-    def feature(self, X, xd_idx):
-        i, j, k = self.I[xd_idx], self.J[xd_idx], self.K[xd_idx]
-        xk = 0.0 if k == j else X[i, k]
-        return X[i, j] + xk
-
-    def all_features(self, X):
-        I, J, K = self.I, self.J, self.K
+    def features(self, X, idx=None):
+        """
+        Features for the given index array `idx` (or all entries if None),
+        computed from X.  Returns float32.
+        """
+        if idx is None:
+            idx = slice(None)
+        I, J, K = self.I[idx], self.J[idx], self.K[idx]
         xj = X[I, J]
-        xk = np.where(K == J, 0.0, X[I, K])
-        return xj + xk
+        xk = np.where(K == J, np.float32(0.0), X[I, K])
+        return (xj + xk).astype(np.float32)
 
-    def all_targets(self, y):
-        return y[self.I, self.J]
+    def targets(self, y, idx=None):
+        if idx is None:
+            idx = slice(None)
+        return y[self.I[idx], self.J[idx]]
